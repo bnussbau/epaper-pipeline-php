@@ -3,7 +3,9 @@
 declare(strict_types=1);
 
 use Bnussbau\EpaperPipeline\EpaperPipeline;
+use Bnussbau\EpaperPipeline\Exceptions\ProcessingException;
 use Bnussbau\EpaperPipeline\Model;
+use Bnussbau\EpaperPipeline\StageInterface;
 use Bnussbau\EpaperPipeline\Stages\BrowserStage;
 use Bnussbau\EpaperPipeline\Stages\ImageStage;
 
@@ -51,7 +53,6 @@ it('returns mock processed image path when image stage is in fake mode', functio
     $white = imagecolorallocate($image, 255, 255, 255);
     imagefill($image, 0, 0, $white);
     imagepng($image, $inputImage);
-    imagedestroy($image);
 
     $imageStage = new ImageStage;
     $imageStage->format('png')->width(800)->height(480);
@@ -95,7 +96,6 @@ it('respects image stage configuration in fake mode', function (): void {
     $white = imagecolorallocate($image, 255, 255, 255);
     imagefill($image, 0, 0, $white);
     imagepng($image, $inputImage);
-    imagedestroy($image);
 
     $imageStage = new ImageStage;
     $imageStage
@@ -141,7 +141,6 @@ function createFakeProcessedImage(?string $seed = null): string
     $white = imagecolorallocate($image, 255, 255, 255);
     imagefill($image, 0, 0, $white);
     imagepng($image, $inputImage);
-    imagedestroy($image);
 
     $imageStage = new ImageStage;
     $imageStage->format('png')->width(800)->height(480);
@@ -189,4 +188,72 @@ it('clears the seed when fake mode is restored', function (): void {
 
     EpaperPipeline::restore();
     expect(EpaperPipeline::getFakeSeed())->toBeNull();
+});
+
+it('deletes the browser screenshot and its placeholder after the pipeline writes its output', function (): void {
+    EpaperPipeline::fake();
+
+    $before = glob(sys_get_temp_dir().'/browsershot_fake_*') ?: [];
+    $outputPath = sys_get_temp_dir().'/pipeline_output_'.uniqid().'.png';
+
+    $result = (new EpaperPipeline)
+        ->pipe((new BrowserStage)->html('<html><body>Test</body></html>'))
+        ->pipe((new ImageStage)->outputPath($outputPath))
+        ->process();
+
+    expect($result)->toBe($outputPath)
+        ->and(file_exists($result))->toBeTrue()
+        ->and(glob(sys_get_temp_dir().'/browsershot_fake_*') ?: [])->toBe($before);
+
+    unlink($result);
+});
+
+it('keeps the browser screenshot when it is the pipeline result but removes its placeholder', function (): void {
+    EpaperPipeline::fake();
+
+    $result = (new EpaperPipeline)
+        ->pipe((new BrowserStage)->html('<html><body>Test</body></html>'))
+        ->process();
+
+    expect(file_exists($result))->toBeTrue()
+        ->and(file_exists(substr((string) $result, 0, -4)))->toBeFalse();
+
+    unlink($result);
+});
+
+it('deletes the browser screenshot when a later stage fails', function (): void {
+    EpaperPipeline::fake();
+
+    $before = glob(sys_get_temp_dir().'/browsershot_fake_*') ?: [];
+
+    $failingStage = new class implements StageInterface
+    {
+        public function __invoke(mixed $payload): mixed
+        {
+            throw new RuntimeException('stage failed');
+        }
+    };
+
+    expect(fn (): mixed => (new EpaperPipeline)
+        ->pipe((new BrowserStage)->html('<html><body>Test</body></html>'))
+        ->pipe($failingStage)
+        ->process()
+    )->toThrow(ProcessingException::class);
+
+    expect(glob(sys_get_temp_dir().'/browsershot_fake_*') ?: [])->toBe($before);
+});
+
+it('cleans up browser stage files except the one to keep', function (): void {
+    EpaperPipeline::fake();
+
+    $browserStage = (new BrowserStage)->html('<html><body>Test</body></html>');
+    $first = $browserStage(null);
+    $second = $browserStage(null);
+
+    $browserStage->cleanupTemporaryFiles(keep: $second);
+
+    expect(file_exists($first))->toBeFalse()
+        ->and(file_exists($second))->toBeTrue();
+
+    unlink($second);
 });

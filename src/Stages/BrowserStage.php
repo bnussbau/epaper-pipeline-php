@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Bnussbau\EpaperPipeline\Stages;
 
+use Bnussbau\EpaperPipeline\CreatesTemporaryFiles;
 use Bnussbau\EpaperPipeline\EpaperPipeline;
 use Bnussbau\EpaperPipeline\Exceptions\ProcessingException;
 use Bnussbau\EpaperPipeline\FakeImageFactory;
@@ -14,7 +15,7 @@ use Spatie\Browsershot\Browsershot;
 /**
  * Browser stage for HTML to image rendering
  */
-class BrowserStage implements StageInterface
+class BrowserStage implements CreatesTemporaryFiles, StageInterface
 {
     /**
      * Default fallback values for browser dimensions
@@ -37,6 +38,13 @@ class BrowserStage implements StageInterface
     private array $browsershotOptions = [];
 
     private ?string $timezone = null;
+
+    /**
+     * Screenshot files this stage has written and not yet cleaned up
+     *
+     * @var array<int, string>
+     */
+    private array $temporaryFiles = [];
 
     public function __construct(private readonly ?Browsershot $browsershotInstance = null) {}
 
@@ -142,6 +150,11 @@ class BrowserStage implements StageInterface
     /**
      * Process the payload through this stage
      *
+     * The PNG is written to the system temp directory. When the stage runs inside
+     * {@see EpaperPipeline}, the pipeline deletes it once a later stage has produced
+     * its output. When the PNG is the final result (or the stage is invoked directly),
+     * the caller owns the file and is responsible for deleting it.
+     *
      * @param  mixed  $payload  The payload to process (ignored, HTML should be set on stage)
      * @return string The path to the generated PNG image
      *
@@ -164,9 +177,10 @@ class BrowserStage implements StageInterface
             return $this->createMockImage();
         }
 
+        $placeholder = $this->reserveTemporaryName('browsershot_');
+        $tempFile = $placeholder.'.png';
+
         try {
-            // Create temporary file for output
-            $tempFile = tempnam(sys_get_temp_dir(), 'browsershot_').'.png';
 
             // Configure Browsershot - URL or HTML, use provided instance or create default
             if ($hasUrl && $this->url !== null) {
@@ -205,13 +219,60 @@ class BrowserStage implements StageInterface
                 throw new ProcessingException('Failed to generate browser screenshot');
             }
 
+            $this->temporaryFiles[] = $tempFile;
+
             return $tempFile;
         } catch (\Exception $e) {
+            $this->deleteFile($tempFile);
+
             throw new ProcessingException(
                 'Browser rendering failed: '.$e->getMessage(),
                 (int) $e->getCode(),
                 $e
             );
+        } finally {
+            $this->deleteFile($placeholder);
+        }
+    }
+
+    /**
+     * Delete the screenshot files this stage has written, except the one to keep
+     */
+    public function cleanupTemporaryFiles(?string $keep = null): void
+    {
+        foreach ($this->temporaryFiles as $temporaryFile) {
+            if ($temporaryFile !== $keep) {
+                $this->deleteFile($temporaryFile);
+            }
+        }
+
+        $this->temporaryFiles = [];
+    }
+
+    /**
+     * Reserve a unique name in the temp directory.
+     *
+     * Browsershot needs a file extension, so the screenshot is written to the
+     * returned name plus ".png". The returned placeholder file keeps that name
+     * unique while the screenshot is written and must be deleted afterwards.
+     *
+     * @throws ProcessingException
+     */
+    private function reserveTemporaryName(string $prefix): string
+    {
+        $placeholder = tempnam(sys_get_temp_dir(), $prefix);
+
+        if ($placeholder === false) {
+            throw new ProcessingException('Failed to create temporary file in '.sys_get_temp_dir());
+        }
+
+        return $placeholder;
+    }
+
+    private function deleteFile(string $path): void
+    {
+        if (is_file($path)) {
+            @unlink($path);
         }
     }
 
@@ -220,20 +281,26 @@ class BrowserStage implements StageInterface
      */
     private function createMockImage(): string
     {
-        $tempFile = tempnam(sys_get_temp_dir(), 'browsershot_fake_').'.png';
+        $placeholder = $this->reserveTemporaryName('browsershot_fake_');
+        $tempFile = $placeholder.'.png';
 
-        $width = self::DEFAULT_WIDTH;
-        $height = self::DEFAULT_HEIGHT;
+        try {
+            $width = self::DEFAULT_WIDTH;
+            $height = self::DEFAULT_HEIGHT;
 
-        $image = imagecreate($width, $height);
-        if ($image === false) {
-            throw new ProcessingException('Failed to create mock image');
+            $image = imagecreate($width, $height);
+            if ($image === false) {
+                throw new ProcessingException('Failed to create mock image');
+            }
+
+            FakeImageFactory::fill($image, $width, $height, EpaperPipeline::getFakeSeed());
+            imagepng($image, $tempFile);
+
+            $this->temporaryFiles[] = $tempFile;
+
+            return $tempFile;
+        } finally {
+            $this->deleteFile($placeholder);
         }
-
-        FakeImageFactory::fill($image, $width, $height, EpaperPipeline::getFakeSeed());
-        imagepng($image, $tempFile);
-        imagedestroy($image);
-
-        return $tempFile;
     }
 }

@@ -228,6 +228,10 @@ $image = (new EpaperPipeline())
     ->process();
 ```
 
+#### Temporary files
+
+BrowserStage writes its screenshot to the system temp directory. When it runs inside `EpaperPipeline`, the pipeline deletes that screenshot after processing (also when a later stage fails); only the final result is kept. The caller owns the final result, and also the screenshot when the stage is invoked directly or is the last stage, and is responsible for deleting it. Set `outputPath()` on `ImageStage` to control where the final image is written.
+
 ### ImageStage
 
 Processes images for e-paper display compatibility.

@@ -16,6 +16,9 @@ class EpaperPipeline
 
     private Pipeline $pipeline;
 
+    /** @var array<int, StageInterface> */
+    private array $stages = [];
+
     private static bool $isFake = false;
 
     private static ?string $fakeSeed = null;
@@ -53,6 +56,7 @@ class EpaperPipeline
             $stage->configureFromModel($this->model);
         }
 
+        $this->stages[] = $stage;
         $this->pipeline = $this->pipeline->pipe(fn ($payload): mixed => $stage($payload));
 
         return $this;
@@ -61,20 +65,41 @@ class EpaperPipeline
     /**
      * Process the pipeline
      *
+     * Intermediate files written by stages (e.g. the BrowserStage screenshot) are
+     * deleted afterwards. The final result is kept and owned by the caller.
+     *
      * @return mixed The processed result
      *
      * @throws ProcessingException
      */
     public function process(): mixed
     {
+        $result = null;
+
         try {
-            return $this->pipeline->process(null);
+            $result = $this->pipeline->process(null);
+
+            return $result;
         } catch (\Exception $e) {
             throw new ProcessingException(
                 'Pipeline processing failed: '.$e->getMessage(),
                 (int) $e->getCode(),
                 $e
             );
+        } finally {
+            $this->cleanupTemporaryFiles(is_string($result) ? $result : null);
+        }
+    }
+
+    /**
+     * Let stages delete their intermediate files, keeping the pipeline result
+     */
+    private function cleanupTemporaryFiles(?string $keep): void
+    {
+        foreach ($this->stages as $stage) {
+            if ($stage instanceof CreatesTemporaryFiles) {
+                $stage->cleanupTemporaryFiles($keep);
+            }
         }
     }
 

@@ -120,7 +120,6 @@ describe('BrowserStage', function (): void {
                     imagefill($img, 0, 0, $white);
                 }
                 imagepng($img, $targetPath);
-                imagedestroy($img);
             }
         };
         $stage = new BrowserStage($browsershot);
@@ -212,8 +211,6 @@ describe('BrowserStage', function (): void {
         $reflection = new ReflectionClass($stage);
         $widthProperty = $reflection->getProperty('width');
         $heightProperty = $reflection->getProperty('height');
-        $widthProperty->setAccessible(true);
-        $heightProperty->setAccessible(true);
 
         expect($widthProperty->getValue($stage))->toBe($modelWidth);
         expect($heightProperty->getValue($stage))->toBe($modelHeight);
@@ -233,8 +230,6 @@ describe('BrowserStage', function (): void {
         $reflection = new ReflectionClass($stage);
         $widthProperty = $reflection->getProperty('width');
         $heightProperty = $reflection->getProperty('height');
-        $widthProperty->setAccessible(true);
-        $heightProperty->setAccessible(true);
 
         // Should still be default dimensions (800x480)
         expect($widthProperty->getValue($stage))->toBe(800);

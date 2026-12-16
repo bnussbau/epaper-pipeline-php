@@ -752,8 +752,6 @@ class ImageStage implements StageInterface
             default => imagepng($image, $outputPath),
         };
 
-        imagedestroy($image);
-
         return $outputPath;
     }
 }
